@@ -1,0 +1,942 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WebProject — Planejamento e Cronograma (.MPP)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; overflow: hidden; user-select: none; }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    .cell-edit { width: 100%; height: 100%; border: 2px solid #2563eb; padding: 0 4px; font-size: 12px; outline: none; background: #fff; color: #0f172a; }
+    .gantt-bar { cursor: grab; transition: filter 0.1s; }
+    .gantt-bar:hover { filter: brightness(1.08); }
+    .gantt-bar:active { cursor: grabbing; }
+    .resize-handle { cursor: ew-resize; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 h-screen flex flex-col">
+
+  <!-- BARRA SUPERIOR (RIBBON / TOOLBAR) -->
+  <header class="bg-slate-900 text-white px-4 py-2 flex items-center justify-between border-b border-slate-700 shrink-0">
+    <div class="flex items-center gap-3">
+      <div class="bg-emerald-600 font-bold px-2.5 py-1 rounded text-sm tracking-wide">P</div>
+      <div>
+        <input id="projectTitle" type="text" value="Cronograma Executivo de Engenharia"
+          class="bg-transparent font-semibold text-sm text-white border-b border-transparent hover:border-slate-500 focus:border-emerald-400 focus:outline-none px-1" />
+        <div class="text-[11px] text-slate-400 flex items-center gap-3 px-1">
+          <span id="projectStats">Carregando...</span>
+          <span id="apiStatus" class="text-emerald-400">● API Conectada</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- AÇÕES PRINCIPAIS -->
+    <div class="flex items-center gap-2 flex-wrap">
+      <!-- Importar .MPP (via API Python Render) -->
+      <label class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium px-3 py-1.5 rounded cursor-pointer flex items-center gap-1.5 shadow-sm transition">
+        <span>📂 Importar .MPP</span>
+        <input id="mppInput" type="file" accept=".mpp,.mpx,.xml" class="hidden" />
+      </label>
+
+      <!-- Importar XML local -->
+      <label class="bg-slate-700 hover:bg-slate-600 text-slate-100 text-xs font-medium px-3 py-1.5 rounded cursor-pointer transition">
+        <span>Importar XML</span>
+        <input id="xmlInput" type="file" accept=".xml" class="hidden" />
+      </label>
+
+      <!-- Exportar XML MS Project -->
+      <button onclick="exportMSProjectXML()" class="bg-slate-700 hover:bg-slate-600 text-slate-100 text-xs font-medium px-3 py-1.5 rounded transition">
+        ⬇ Exportar .XML
+      </button>
+
+      <div class="h-5 w-[1px] bg-slate-700 mx-1"></div>
+
+      <!-- Linha de Base -->
+      <button onclick="saveBaseline()" class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium px-2.5 py-1.5 rounded transition" title="Salva as datas atuais como Linha de Base">
+        📌 Salvar Linha de Base
+      </button>
+
+      <!-- Toggle Caminho Crítico -->
+      <label class="flex items-center gap-1.5 text-xs bg-slate-800 px-2.5 py-1.5 rounded border border-slate-700 cursor-pointer">
+        <input id="toggleCritical" type="checkbox" checked onchange="renderAll()" class="accent-red-500" />
+        <span>Caminho Crítico</span>
+      </label>
+
+      <!-- Toggle Linha de Base -->
+      <label class="flex items-center gap-1.5 text-xs bg-slate-800 px-2.5 py-1.5 rounded border border-slate-700 cursor-pointer">
+        <input id="toggleBaseline" type="checkbox" checked onchange="renderAll()" class="accent-indigo-400" />
+        <span>Linha de Base</span>
+      </label>
+    </div>
+  </header>
+
+  <!-- SUB-BARRA DE FERRAMENTAS DE TAREFA E ZOOM -->
+  <div class="bg-white border-b border-slate-200 px-4 py-1.5 flex items-center justify-between text-xs shrink-0">
+    <div class="flex items-center gap-1.5">
+      <button onclick="addTask()" class="bg-blue-600 hover:bg-blue-500 text-white px-2.5 py-1 rounded font-medium">+ Nova Tarefa</button>
+      <button onclick="deleteSelectedTask()" class="bg-slate-100 hover:bg-red-50 hover:text-red-600 text-slate-700 border border-slate-300 px-2.5 py-1 rounded">Excluir</button>
+      <div class="h-4 w-[1px] bg-slate-300 mx-1"></div>
+      <button onclick="indentTask(-1)" class="bg-slate-100 hover:bg-slate-200 border border-slate-300 px-2 py-1 rounded" title="Recuar nível (Promover)">⬅ Recuar</button>
+      <button onclick="indentTask(1)" class="bg-slate-100 hover:bg-slate-200 border border-slate-300 px-2 py-1 rounded" title="Avançar nível (Subtarefa)">➡ Avançar</button>
+      <div class="h-4 w-[1px] bg-slate-300 mx-1"></div>
+      <button onclick="moveTask(-1)" class="bg-slate-100 hover:bg-slate-200 border border-slate-300 px-2 py-1 rounded">↑</button>
+      <button onclick="moveTask(1)" class="bg-slate-100 hover:bg-slate-200 border border-slate-300 px-2 py-1 rounded">↓</button>
+      <span class="text-slate-400 ml-2 hidden md:inline">Dica: dê duplo clique nas células da tabela para editar.</span>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <span class="text-slate-500 font-medium">Escala:</span>
+      <select id="zoomSelect" onchange="changeZoom(this.value)" class="border border-slate-300 rounded px-2 py-1 bg-white text-slate-700 font-medium">
+        <option value="day" selected>Dias</option>
+        <option value="week">Semanas</option>
+        <option value="month">Meses</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- OVERLAY DE CARREGAMENTO (.MPP) -->
+  <div id="loadingOverlay" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center">
+    <div class="bg-white rounded-lg p-6 shadow-xl max-w-sm w-full text-center">
+      <div class="w-10 h-10 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
+      <h3 class="font-bold text-slate-800 text-sm">Lendo arquivo .MPP no servidor...</h3>
+      <p class="text-xs text-slate-500 mt-1">Se o servidor gratuito estiver acordando, isso pode levar até 40 segundos na primeira vez.</p>
+    </div>
+  </div>
+
+  <!-- ÁREA PRINCIPAL DIVIDIDA (TABELA WBS + GRÁFICO DE GANTT) -->
+  <main class="flex-1 flex overflow-hidden relative">
+    
+    <!-- PAINEL ESQUERDO: PLANILHA WBS -->
+    <div id="gridPanel" class="w-[52%] min-w-[380px] flex flex-col border-r-2 border-slate-300 bg-white overflow-hidden">
+      <!-- Cabeçalho da Tabela -->
+      <div class="bg-slate-100 border-b border-slate-300 flex text-[11px] font-bold text-slate-600 shrink-0 h-[44px] items-center">
+        <div class="w-9 text-center border-r border-slate-200">ID</div>
+        <div class="w-14 text-center border-r border-slate-200">EAP</div>
+        <div class="flex-1 min-w-[160px] px-2 border-r border-slate-200">Nome da Tarefa</div>
+        <div class="w-16 text-center border-r border-slate-200">Duração</div>
+        <div class="w-24 text-center border-r border-slate-200">Início</div>
+        <div class="w-24 text-center border-r border-slate-200">Término</div>
+        <div class="w-20 text-center border-r border-slate-200">Predec.</div>
+        <div class="w-12 text-center border-r border-slate-200">%</div>
+        <div class="w-24 px-1.5 truncate">Recursos</div>
+      </div>
+
+      <!-- Corpo da Tabela (Rolagem sincronizada) -->
+      <div id="gridBody" class="flex-1 overflow-y-auto overflow-x-hidden divide-y divide-slate-200 text-xs"></div>
+    </div>
+
+    <!-- DIVISOR REDIMENSIONÁVEL -->
+    <div id="resizer" class="w-1.5 bg-slate-200 hover:bg-blue-500 cursor-col-resize transition shrink-0"></div>
+
+    <!-- PAINEL DIREITO: GRÁFICO DE GANTT -->
+    <div id="ganttPanel" class="flex-1 flex flex-col bg-slate-50 overflow-hidden">
+      <div id="ganttScroll" class="flex-1 overflow-auto relative">
+        <div id="ganttCanvas" class="relative min-h-full">
+          <!-- Cabeçalho de Datas (Sticky Top) -->
+          <div id="ganttHeader" class="sticky top-0 z-20 bg-slate-100 border-b border-slate-300 h-[44px]"></div>
+          <!-- Grade de Fundo + Barras + Setas SVG -->
+          <div id="ganttBody" class="relative">
+            <svg id="ganttArrows" class="absolute inset-0 pointer-events-none z-10"></svg>
+            <div id="ganttRows" class="relative z-10"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <script>
+    // =========================================================================
+    // CONFIGURAÇÃO DA API DO RENDER (COLE SUA URL AQUI SEM BARRA NO FINAL)
+    // =========================================================================
+    const API_URL = "https://teste-project-6hrb.onrender.com/";
+
+    // Estado inicial com projeto exemplo
+    let tasks = [
+      { id: 1, level: 0, name: "1. Mobilização e Projetos", duration: 5, start: "2026-12-01", end: "2026-12-07", pred: "", progress: 100, resources: "Coordenação", baseStart: "2026-12-01", baseEnd: "2026-12-07" },
+      { id: 2, level: 1, name: "Levantamento Topográfico", duration: 3, start: "2026-12-01", end: "2026-12-03", pred: "", progress: 100, resources: "Topógrafo", baseStart: "2026-12-01", baseEnd: "2026-12-03" },
+      { id: 3, level: 1, name: "Projeto Executivo BIM", duration: 4, start: "2026-12-04", end: "2026-12-09", pred: "2", progress: 80, resources: "Eng. BIM", baseStart: "2026-12-04", baseEnd: "2026-12-09" },
+      { id: 4, level: 1, name: "Aprovação do Projeto (Marco)", duration: 0, start: "2026-12-09", end: "2026-12-09", pred: "3", progress: 0, resources: "Cliente", baseStart: "2026-12-09", baseEnd: "2026-12-09" },
+      { id: 5, level: 0, name: "2. Infraestrutura e Obras Civis", duration: 10, start: "2026-12-10", end: "2026-12-23", pred: "", progress: 20, resources: "", baseStart: "2026-12-10", baseEnd: "2026-12-23" },
+      { id: 6, level: 1, name: "Terraplenagem e Drenagem", duration: 6, start: "2026-12-10", end: "2026-12-17", pred: "4", progress: 40, resources: "Equipe Civil", baseStart: "2026-12-10", baseEnd: "2026-12-17" },
+      { id: 7, level: 1, name: "Fundações e Bases", duration: 5, start: "2026-12-16", end: "2026-12-22", pred: "6FS-2d", progress: 0, resources: "Concretagem", baseStart: "2026-12-16", baseEnd: "2026-12-22" },
+      { id: 8, level: 0, name: "3. Montagem Eletromecânica", duration: 7, start: "2026-12-23", end: "2026-12-31", pred: "", progress: 0, resources: "", baseStart: "2026-12-23", baseEnd: "2026-12-31" },
+      { id: 9, level: 1, name: "Lançamento de Cabos e Rede", duration: 5, start: "2026-12-23", end: "2026-12-29", pred: "7", progress: 0, resources: "Eletricistas", baseStart: "2026-12-23", baseEnd: "2026-12-29" },
+      { id: 10, level: 1, name: "Comissionamento e Entrega", duration: 2, start: "2026-12-30", end: "2026-12-31", pred: "9", progress: 0, resources: "Eng. Comiss.", baseStart: "2026-12-30", baseEnd: "2026-12-31" }
+    ];
+
+    let selectedTaskId = 2;
+    let zoomMode = "day";
+    let dayWidth = 34;
+    const ROW_HEIGHT = 32;
+    let chartStartDate = new Date("2026-11-28T00:00:00");
+    let chartEndDate = new Date("2027-01-15T00:00:00");
+
+    // =========================================================================
+    // UTILITÁRIOS DE DATA E CALENDÁRIO (DIAS ÚTEIS SEG-SEX)
+    // =========================================================================
+    function parseDate(str) {
+      if (!str) return new Date();
+      const [y, m, d] = str.slice(0, 10).split("-").map(Number);
+      return new Date(y, m - 1, d);
+    }
+
+    function formatDateISO(date) {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, "0");
+      const d = String(date.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+
+    function formatDateBR(str) {
+      if (!str) return "";
+      const [y, m, d] = str.slice(0, 10).split("-");
+      return `${d}/${m}/${y.slice(2)}`;
+    }
+
+    function isWeekend(date) {
+      const day = date.getDay();
+      return day === 0 || day === 6;
+    }
+
+    function nextWorkDay(date) {
+      const d = new Date(date);
+      while (isWeekend(d)) d.setDate(d.getDate() + 1);
+      return d;
+    }
+
+    function addWorkDays(startStr, durationDays) {
+      let d = nextWorkDay(parseDate(startStr));
+      if (durationDays <= 0) return formatDateISO(d);
+      let remaining = Math.round(durationDays) - 1;
+      const step = remaining >= 0 ? 1 : -1;
+      remaining = Math.abs(remaining);
+      while (remaining > 0) {
+        d.setDate(d.getDate() + step);
+        if (!isWeekend(d)) remaining--;
+      }
+      return formatDateISO(d);
+    }
+
+    function shiftWorkDays(dateStr, offsetDays) {
+      let d = parseDate(dateStr);
+      let remaining = Math.abs(Math.round(offsetDays));
+      const step = offsetDays >= 0 ? 1 : -1;
+      while (remaining > 0) {
+        d.setDate(d.getDate() + step);
+        if (!isWeekend(d)) remaining--;
+      }
+      return formatDateISO(nextWorkDay(d));
+    }
+
+    function diffCalendarDays(d1, d2) {
+      return Math.round((d2 - d1) / (1000 * 60 * 60 * 24));
+    }
+
+    // =========================================================================
+    // MOTOR DE CRONOGRAMA (WBS, PREDECESSORAS E CAMINHO CRÍTICO CPM)
+    // =========================================================================
+    function parsePredecessors(predStr) {
+      if (!predStr || !predStr.trim()) return [];
+      return predStr.split(/[;,]/).map(token => {
+        token = token.trim().toUpperCase();
+        // Aceita FS, SS, FF, SF ou TI, II, TT, IT + lag opcional (+2d, -1d)
+        const match = token.match(/^(\d+)\s*(FS|SS|FF|SF|TI|II|TT|IT)?\s*([+-]\d+)?D?$/);
+        if (!match) return null;
+        let type = match[2] || "FS";
+        const mapPT = { TI: "FS", II: "SS", TT: "FF", IT: "SF" };
+        if (mapPT[type]) type = mapPT[type];
+        return {
+          id: parseInt(match[1], 10),
+          type,
+          lag: match[3] ? parseInt(match[3], 10) : 0
+        };
+      }).filter(Boolean);
+    }
+
+    function recalculateSchedule() {
+      // 1. Reindexar IDs e calcular EAP (WBS) e tarefas resumo
+      const counters = [];
+      tasks.forEach((t, idx) => {
+        t.oldId = t.id;
+        t.id = idx + 1;
+        t.isSummary = (idx < tasks.length - 1 && tasks[idx + 1].level > t.level);
+        t.isMilestone = (!t.isSummary && Number(t.duration) === 0);
+
+        counters.length = t.level + 1;
+        counters[t.level] = (counters[t.level] || 0) + 1;
+        t.wbs = counters.slice(0, t.level + 1).join(".");
+      });
+
+      const taskMap = new Map(tasks.map(t => [t.id, t]));
+
+      // 2. Forward Pass (Propagar datas pelas predecessoras)
+      for (let pass = 0; pass < tasks.length; pass++) {
+        tasks.forEach(t => {
+          if (t.isSummary) return;
+          const preds = parsePredecessors(t.pred);
+          if (preds.length > 0) {
+            let maxStart = null;
+            preds.forEach(p => {
+              const source = taskMap.get(p.id);
+              if (!source) return;
+              let candidateStart;
+              if (p.type === "FS") {
+                candidateStart = shiftWorkDays(source.end, 1 + p.lag);
+              } else if (p.type === "SS") {
+                candidateStart = shiftWorkDays(source.start, p.lag);
+              } else if (p.type === "FF") {
+                const targetEnd = shiftWorkDays(source.end, p.lag);
+                candidateStart = addWorkDays(targetEnd, -(t.duration - 1));
+              } else {
+                candidateStart = shiftWorkDays(source.start, p.lag - (t.duration - 1));
+              }
+              if (!maxStart || candidateStart > maxStart) {
+                maxStart = candidateStart;
+              }
+            });
+            if (maxStart) t.start = maxStart;
+          } else {
+            t.start = formatDateISO(nextWorkDay(parseDate(t.start)));
+          }
+          t.end = addWorkDays(t.start, t.duration);
+        });
+      }
+
+      // 3. Roll-up das Tarefas Resumo (De baixo para cima)
+      for (let i = tasks.length - 1; i >= 0; i--) {
+        const t = tasks[i];
+        if (!t.isSummary) continue;
+        let minS = null, maxE = null, totalDur = 0, weightedProg = 0;
+        for (let j = i + 1; j < tasks.length; j++) {
+          if (tasks[j].level <= t.level) break;
+          if (tasks[j].level === t.level + 1) {
+            if (!minS || tasks[j].start < minS) minS = tasks[j].start;
+            if (!maxE || tasks[j].end > maxE) maxE = tasks[j].end;
+            const d = Math.max(1, tasks[j].duration);
+            totalDur += d;
+            weightedProg += d * (tasks[j].progress || 0);
+          }
+        }
+        if (minS && maxE) {
+          t.start = minS;
+          t.end = maxE;
+          t.duration = Math.max(1, diffCalendarDays(parseDate(minS), parseDate(maxE)) + 1);
+          t.progress = totalDur > 0 ? Math.round(weightedProg / totalDur) : 0;
+        }
+      }
+
+      // 4. Cálculo de Caminho Crítico (Backward Pass simplificado)
+      let projectEnd = "1900-01-01";
+      let projectStart = "2999-12-31";
+      tasks.forEach(t => {
+        if (t.end > projectEnd) projectEnd = t.end;
+        if (t.start < projectStart) projectStart = t.start;
+      });
+
+      const successorsMap = new Map(tasks.map(t => [t.id, []]));
+      tasks.forEach(t => {
+        parsePredecessors(t.pred).forEach(p => {
+          if (successorsMap.has(p.id)) successorsMap.get(p.id).push(t.id);
+        });
+      });
+
+      tasks.forEach(t => { t.lateFinish = projectEnd; });
+      for (let pass = 0; pass < tasks.length; pass++) {
+        for (let i = tasks.length - 1; i >= 0; i--) {
+          const t = tasks[i];
+          if (t.isSummary) continue;
+          const succs = successorsMap.get(t.id);
+          if (succs && succs.length > 0) {
+            let minLate = projectEnd;
+            succs.forEach(sId => {
+              const sTask = taskMap.get(sId);
+              if (sTask) {
+                const allowedFinish = shiftWorkDays(sTask.lateStart || sTask.start, -1);
+                if (allowedFinish < minLate) minLate = allowedFinish;
+              }
+            });
+            t.lateFinish = minLate;
+          }
+          t.lateStart = addWorkDays(t.lateFinish, -(t.duration - 1));
+          const slack = diffCalendarDays(parseDate(t.end), parseDate(t.lateFinish));
+          t.isCritical = slack <= 0;
+        }
+      }
+
+      // Ajustar limites visuais do gráfico
+      const minD = parseDate(projectStart);
+      minD.setDate(minD.getDate() - 4);
+      const maxD = parseDate(projectEnd);
+      maxD.setDate(maxD.getDate() + 14);
+      chartStartDate = minD;
+      chartEndDate = maxD;
+
+      document.getElementById("projectStats").textContent =
+        `${tasks.length} tarefas • Início: ${formatDateBR(projectStart)} • Término: ${formatDateBR(projectEnd)}`;
+    }
+
+    // =========================================================================
+    // RENDERIZAÇÃO DA PLANILHA E DO GANTT
+    // =========================================================================
+    function renderAll() {
+      recalculateSchedule();
+      renderGrid();
+      renderGantt();
+    }
+
+    function renderGrid() {
+      const gridBody = document.getElementById("gridBody");
+      gridBody.innerHTML = "";
+
+      tasks.forEach(t => {
+        const isSelected = t.id === selectedTaskId;
+        const row = document.createElement("div");
+        row.className = `flex items-center h-[32px] transition-colors ${
+          isSelected ? "bg-blue-50" : t.isSummary ? "bg-slate-50 font-semibold" : "hover:bg-slate-50"
+        }`;
+        row.onclick = () => { selectedTaskId = t.id; renderGrid(); };
+
+        const indentPx = t.level * 16 + 6;
+        const icon = t.isSummary ? "▾ " : t.isMilestone ? "◆ " : "";
+
+        row.innerHTML = `
+          <div class="w-9 text-center text-slate-400 border-r border-slate-200 h-full flex items-center justify-center">${t.id}</div>
+          <div class="w-14 text-center text-slate-500 border-r border-slate-200 h-full flex items-center justify-center">${t.wbs}</div>
+          <div class="flex-1 min-w-[160px] pr-2 border-r border-slate-200 h-full flex items-center truncate"
+               style="padding-left:${indentPx}px" ondblclick="editCell(this, ${t.id}, 'name')">
+            <span class="truncate ${t.isMilestone ? 'text-indigo-700 font-medium' : ''}">${icon}${t.name}</span>
+          </div>
+          <div class="w-16 text-center border-r border-slate-200 h-full flex items-center justify-center"
+               ondblclick="${t.isSummary ? '' : `editCell(this, ${t.id}, 'duration')`}">
+            ${t.duration}d
+          </div>
+          <div class="w-24 text-center border-r border-slate-200 h-full flex items-center justify-center text-slate-600"
+               ondblclick="${t.isSummary ? '' : `editCell(this, ${t.id}, 'start')`}">
+            ${formatDateBR(t.start)}
+          </div>
+          <div class="w-24 text-center border-r border-slate-200 h-full flex items-center justify-center text-slate-600">
+            ${formatDateBR(t.end)}
+          </div>
+          <div class="w-20 text-center border-r border-slate-200 h-full flex items-center justify-center text-blue-700 font-medium"
+               ondblclick="${t.isSummary ? '' : `editCell(this, ${t.id}, 'pred')`}">
+            ${t.pred || ""}
+          </div>
+          <div class="w-12 text-center border-r border-slate-200 h-full flex items-center justify-center"
+               ondblclick="${t.isSummary ? '' : `editCell(this, ${t.id}, 'progress')`}">
+            ${t.progress}%
+          </div>
+          <div class="w-24 px-1.5 truncate border-slate-200 h-full flex items-center text-slate-500"
+               ondblclick="editCell(this, ${t.id}, 'resources')">
+            ${t.resources || ""}
+          </div>
+        `;
+        gridBody.appendChild(row);
+      });
+    }
+
+    function editCell(el, taskId, field) {
+      const task = tasks.find(t => t.id === taskId);
+      if (!task) return;
+      const input = document.createElement("input");
+      input.className = "cell-edit";
+      input.type = field === "start" ? "date" : (field === "duration" || field === "progress") ? "number" : "text";
+      input.value = task[field];
+      el.innerHTML = "";
+      el.appendChild(input);
+      input.focus();
+      if (input.type === "text") input.select();
+
+      const commit = () => {
+        let val = input.value;
+        if (field === "duration") task.duration = Math.max(0, parseInt(val, 10) || 0);
+        else if (field === "progress") task.progress = Math.min(100, Math.max(0, parseInt(val, 10) || 0));
+        else if (field === "start" && val) { task.pred = ""; task.start = val; }
+        else task[field] = val;
+        renderAll();
+      };
+
+      input.onblur = commit;
+      input.onkeydown = (e) => {
+        if (e.key === "Enter") commit();
+        if (e.key === "Escape") renderAll();
+      };
+    }
+
+    function renderGantt() {
+      const totalDays = Math.max(30, diffCalendarDays(chartStartDate, chartEndDate));
+      const totalWidth = totalDays * dayWidth;
+      const totalHeight = Math.max(tasks.length * ROW_HEIGHT, 400);
+
+      const canvas = document.getElementById("ganttCanvas");
+      canvas.style.width = `${totalWidth}px`;
+
+      // Cabeçalho de datas
+      const header = document.getElementById("ganttHeader");
+      header.innerHTML = "";
+      const monthsRow = document.createElement("div");
+      monthsRow.className = "flex h-[22px] border-b border-slate-300 text-[11px] font-bold text-slate-700";
+      const daysRow = document.createElement("div");
+      daysRow.className = "flex h-[22px] text-[10px] text-slate-500";
+
+      const monthNames = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+      let currentMonth = -1;
+      let monthSpan = 0;
+
+      for (let i = 0; i < totalDays; i++) {
+        const d = new Date(chartStartDate);
+        d.setDate(d.getDate() + i);
+
+        // Agrupamento de meses no topo
+        if (d.getMonth() !== currentMonth) {
+          if (monthSpan > 0) {
+            const mCell = document.createElement("div");
+            mCell.style.width = `${monthSpan * dayWidth}px`;
+            mCell.className = "px-2 border-r border-slate-300 flex items-center truncate";
+            const prevD = new Date(d);
+            prevD.setDate(prevD.getDate() - 1);
+            mCell.textContent = `${monthNames[prevD.getMonth()]} ${prevD.getFullYear()}`;
+            monthsRow.appendChild(mCell);
+          }
+          currentMonth = d.getMonth();
+          monthSpan = 1;
+        } else {
+          monthSpan++;
+        }
+
+        // Célula do dia
+        const dCell = document.createElement("div");
+        dCell.style.width = `${dayWidth}px`;
+        const weekend = isWeekend(d);
+        dCell.className = `shrink-0 border-r border-slate-200 flex items-center justify-center ${
+          weekend ? "bg-slate-200/70 text-slate-400" : ""
+        }`;
+        if (zoomMode === "day") dCell.textContent = d.getDate();
+        else if (zoomMode === "week" && d.getDay() === 1) dCell.textContent = `${d.getDate()}/${d.getMonth() + 1}`;
+        daysRow.appendChild(dCell);
+      }
+      if (monthSpan > 0) {
+        const mCell = document.createElement("div");
+        mCell.style.width = `${monthSpan * dayWidth}px`;
+        mCell.className = "px-2 flex items-center truncate";
+        mCell.textContent = `${monthNames[currentMonth]}`;
+        monthsRow.appendChild(mCell);
+      }
+      header.appendChild(monthsRow);
+      header.appendChild(daysRow);
+
+      // Corpo e colunas de fim de semana
+      const ganttBody = document.getElementById("ganttBody");
+      ganttBody.style.height = `${totalHeight}px`;
+
+      const rowsContainer = document.getElementById("ganttRows");
+      rowsContainer.innerHTML = "";
+
+      // Fundo quadriculado de fins de semana
+      for (let i = 0; i < totalDays; i++) {
+        const d = new Date(chartStartDate);
+        d.setDate(d.getDate() + i);
+        if (isWeekend(d)) {
+          const col = document.createElement("div");
+          col.style.left = `${i * dayWidth}px`;
+          col.style.width = `${dayWidth}px`;
+          col.className = "absolute top-0 bottom-0 bg-slate-200/45 pointer-events-none";
+          rowsContainer.appendChild(col);
+        }
+      }
+
+      const showCritical = document.getElementById("toggleCritical").checked;
+      const showBaseline = document.getElementById("toggleBaseline").checked;
+      const barCoords = new Map();
+
+      tasks.forEach((t, idx) => {
+        const top = idx * ROW_HEIGHT;
+        const rowLine = document.createElement("div");
+        rowLine.style.top = `${top}px`;
+        rowLine.style.height = `${ROW_HEIGHT}px`;
+        rowLine.className = "absolute left-0 right-0 border-b border-slate-200/70 flex items-center";
+
+        const startOffset = diffCalendarDays(chartStartDate, parseDate(t.start)) * dayWidth;
+        const spanDays = Math.max(1, diffCalendarDays(parseDate(t.start), parseDate(t.end)) + 1);
+        const barWidth = Math.max(dayWidth * 0.8, spanDays * dayWidth);
+
+        barCoords.set(t.id, { x: startOffset, y: top + ROW_HEIGHT / 2, width: barWidth, isMilestone: t.isMilestone });
+
+        // Linha de Base (cinza abaixo da barra)
+        if (showBaseline && t.baseStart && t.baseEnd && !t.isSummary) {
+          const bStart = diffCalendarDays(chartStartDate, parseDate(t.baseStart)) * dayWidth;
+          const bSpan = Math.max(1, diffCalendarDays(parseDate(t.baseStart), parseDate(t.baseEnd)) + 1);
+          const bBar = document.createElement("div");
+          bBar.style.left = `${bStart}px`;
+          bBar.style.width = `${bSpan * dayWidth}px`;
+          bBar.className = "absolute bottom-[2px] h-[4px] bg-slate-400/80 rounded-xs";
+          rowLine.appendChild(bBar);
+        }
+
+        if (t.isSummary) {
+          // Barra de Tarefa Resumo (estilo colchete preto/escuro)
+          const sumBar = document.createElement("div");
+          sumBar.style.left = `${startOffset}px`;
+          sumBar.style.width = `${barWidth}px`;
+          sumBar.className = "absolute top-[8px] h-[8px] bg-slate-800 rounded-xs";
+          sumBar.innerHTML = `
+            <div class="absolute left-0 top-[6px] w-0 h-0 border-l-[5px] border-l-slate-800 border-b-[5px] border-b-transparent"></div>
+            <div class="absolute right-0 top-[6px] w-0 h-0 border-r-[5px] border-r-slate-800 border-b-[5px] border-b-transparent"></div>
+          `;
+          rowLine.appendChild(sumBar);
+        } else if (t.isMilestone) {
+          // Marco (Losango)
+          const diamond = document.createElement("div");
+          diamond.style.left = `${startOffset + dayWidth / 2 - 7}px`;
+          diamond.className = "absolute w-[14px] h-[14px] bg-indigo-600 rotate-45 border border-white shadow-xs";
+          rowLine.appendChild(diamond);
+        } else {
+          // Barra de Tarefa Normal ou Crítica
+          const isCrit = showCritical && t.isCritical;
+          const barColor = isCrit ? "bg-red-500 border-red-700" : "bg-blue-500 border-blue-700";
+          const progColor = isCrit ? "bg-red-800/60" : "bg-blue-800/60";
+
+          const bar = document.createElement("div");
+          bar.style.left = `${startOffset}px`;
+          bar.style.width = `${barWidth}px`;
+          bar.className = `gantt-bar absolute top-[6px] h-[17px] ${barColor} border rounded-xs shadow-xs flex items-center overflow-hidden`;
+          bar.innerHTML = `
+            <div style="width:${t.progress}%" class="h-full ${progColor}"></div>
+            <div class="resize-handle absolute right-0 top-0 bottom-0 w-2 hover:bg-white/40"></div>
+          `;
+          setupBarDrag(bar, t);
+          rowLine.appendChild(bar);
+        }
+
+        // Rótulo lateral (Recursos ou Nome)
+        const label = document.createElement("span");
+        label.style.left = `${startOffset + barWidth + 8}px`;
+        label.className = "absolute text-[11px] text-slate-600 whitespace-nowrap pointer-events-none";
+        label.textContent = t.isMilestone ? `${t.name} (${formatDateBR(t.start)})` : (t.resources || "");
+        rowLine.appendChild(label);
+
+        rowsContainer.appendChild(rowLine);
+      });
+
+      drawDependencyArrows(barCoords, totalWidth, totalHeight);
+    }
+
+    function drawDependencyArrows(coords, w, h) {
+      const svg = document.getElementById("ganttArrows");
+      svg.setAttribute("width", w);
+      svg.setAttribute("height", h);
+      svg.innerHTML = `
+        <defs>
+          <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+            <path d="M0,0 L6,3 L0,6 Z" fill="#64748b" />
+          </marker>
+        </defs>
+      `;
+
+      tasks.forEach(t => {
+        const target = coords.get(t.id);
+        if (!target) return;
+        parsePredecessors(t.pred).forEach(p => {
+          const source = coords.get(p.id);
+          if (!source) return;
+
+          const startX = p.type === "SS" ? source.x : source.x + source.width;
+          const startY = source.y;
+          const endX = p.type === "FF" ? target.x + target.width : target.x;
+          const endY = target.y;
+
+          const elbowX = startX + 10;
+          const d = `M ${startX} ${startY} L ${elbowX} ${startY} L ${elbowX} ${endY} L ${endX - 2} ${endY}`;
+
+          const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          path.setAttribute("d", d);
+          path.setAttribute("fill", "none");
+          path.setAttribute("stroke", "#64748b");
+          path.setAttribute("stroke-width", "1.3");
+          path.setAttribute("marker-end", "url(#arrow)");
+          svg.appendChild(path);
+        });
+      });
+    }
+
+    // =========================================================================
+    // INTERAÇÃO: ARRASTAR E REDIMENSIONAR BARRAS NO GANTT
+    // =========================================================================
+    function setupBarDrag(barEl, task) {
+      barEl.onmousedown = (e) => {
+        e.stopPropagation();
+        const isResize = e.target.classList.contains("resize-handle");
+        const startX = e.clientX;
+        const origStart = task.start;
+        const origDur = task.duration;
+
+        const onMove = (ev) => {
+          const deltaDays = Math.round((ev.clientX - startX) / dayWidth);
+          if (isResize) {
+            task.duration = Math.max(1, origDur + deltaDays);
+          } else {
+            task.pred = "";
+            const d = parseDate(origStart);
+            d.setDate(d.getDate() + deltaDays);
+            task.start = formatDateISO(nextWorkDay(d));
+          }
+          renderAll();
+        };
+
+        const onUp = () => {
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+        };
+
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      };
+    }
+
+    // =========================================================================
+    // AÇÕES DA BARRA DE FERRAMENTAS
+    // =========================================================================
+    function addTask() {
+      const idx = tasks.findIndex(t => t.id === selectedTaskId);
+      const ref = idx >= 0 ? tasks[idx] : tasks[tasks.length - 1];
+      const newTask = {
+        id: tasks.length + 1,
+        level: ref ? ref.level : 0,
+        name: "Nova Atividade",
+        duration: 3,
+        start: ref ? ref.end : formatDateISO(new Date()),
+        end: ref ? ref.end : formatDateISO(new Date()),
+        pred: ref && !ref.isSummary ? String(ref.id) : "",
+        progress: 0,
+        resources: "",
+        baseStart: null,
+        baseEnd: null
+      };
+      if (idx >= 0) tasks.splice(idx + 1, 0, newTask);
+      else tasks.push(newTask);
+      renderAll();
+    }
+
+    function deleteSelectedTask() {
+      if (tasks.length <= 1) return;
+      tasks = tasks.filter(t => t.id !== selectedTaskId);
+      selectedTaskId = tasks[0].id;
+      renderAll();
+    }
+
+    function indentTask(delta) {
+      const idx = tasks.findIndex(t => t.id === selectedTaskId);
+      if (idx <= 0) return;
+      const maxLevel = tasks[idx - 1].level + 1;
+      tasks[idx].level = Math.min(maxLevel, Math.max(0, tasks[idx].level + delta));
+      renderAll();
+    }
+
+    function moveTask(dir) {
+      const idx = tasks.findIndex(t => t.id === selectedTaskId);
+      const targetIdx = idx + dir;
+      if (idx < 0 || targetIdx < 0 || targetIdx >= tasks.length) return;
+      const [item] = tasks.splice(idx, 1);
+      tasks.splice(targetIdx, 0, item);
+      renderAll();
+    }
+
+    function saveBaseline() {
+      tasks.forEach(t => {
+        t.baseStart = t.start;
+        t.baseEnd = t.end;
+      });
+      renderAll();
+      alert("Linha de Base salva com sucesso!");
+    }
+
+    function changeZoom(mode) {
+      zoomMode = mode;
+      dayWidth = mode === "day" ? 34 : mode === "week" ? 16 : 6;
+      renderGantt();
+    }
+
+    // =========================================================================
+    // INTEGRAÇÃO COM A API PYTHON DO RENDER (.MPP)
+    // =========================================================================
+    document.getElementById("mppInput").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const overlay = document.getElementById("loadingOverlay");
+      overlay.classList.remove("hidden");
+
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+
+        const response = await fetch(`${API_URL}/parse-mpp`, {
+          method: "POST",
+          body: formData
+        });
+
+        if (!response.ok) {
+          const err = await response.json();
+          throw new Error(err.detail || "Falha ao processar o arquivo .MPP");
+        }
+
+        const data = await response.json();
+        document.getElementById("projectTitle").value = data.project_name || file.name;
+
+        // Mapeia o JSON retornado pelo MPXJ para o formato da grade
+        const linksByTarget = new Map();
+        (data.links || []).forEach(l => {
+          const list = linksByTarget.get(l.target) || [];
+          list.push(`${l.source}${l.type === "FS" ? "" : l.type}`);
+          linksByTarget.set(l.target, list);
+        });
+
+        tasks = data.tasks.map(t => {
+          const wbsDepth = t.wbs ? t.wbs.split(".").length - 1 : 0;
+          return {
+            id: t.id,
+            level: Math.max(0, wbsDepth),
+            name: t.name,
+            duration: Math.round(t.duration || 0),
+            start: (t.start || "2026-12-01").slice(0, 10),
+            end: (t.end || "2026-12-01").slice(0, 10),
+            pred: (linksByTarget.get(t.id) || []).join("; "),
+            progress: Math.round((t.progress || 0) * 100),
+            resources: (t.resources || []).join(", "),
+            baseStart: (t.start || "2026-12-01").slice(0, 10),
+            baseEnd: (t.end || "2026-12-01").slice(0, 10)
+          };
+        });
+
+        if (tasks.length > 0) selectedTaskId = tasks[0].id;
+        renderAll();
+      } catch (err) {
+        alert("Erro ao importar .MPP: " + err.message);
+      } finally {
+        overlay.classList.add("hidden");
+        e.target.value = "";
+      }
+    });
+
+    // =========================================================================
+    // IMPORTAÇÃO E EXPORTAÇÃO DE XML DO MS PROJECT (CLIENT-SIDE)
+    // =========================================================================
+    document.getElementById("xmlInput").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const xml = new DOMParser().parseFromString(ev.target.result, "text/xml");
+        const title = xml.querySelector("Project > Title, Project > Name");
+        if (title && title.textContent) document.getElementById("projectTitle").value = title.textContent;
+
+        const xmlTasks = Array.from(xml.querySelectorAll("Tasks > Task"));
+        const parsed = [];
+        xmlTasks.forEach(node => {
+          const uid = node.querySelector("ID")?.textContent;
+          if (!uid || uid === "0") return;
+          const name = node.querySelector("Name")?.textContent || "Tarefa";
+          const outline = parseInt(node.querySelector("OutlineLevel")?.textContent || "1", 10);
+          const start = (node.querySelector("Start")?.textContent || "2026-12-01").slice(0, 10);
+          const finish = (node.querySelector("Finish")?.textContent || "2026-12-01").slice(0, 10);
+          const durMatch = (node.querySelector("Duration")?.textContent || "PT8H").match(/PT(\d+)H/);
+          const durDays = durMatch ? Math.round(parseInt(durMatch[1], 10) / 8) : 1;
+          const pct = parseInt(node.querySelector("PercentComplete")?.textContent || "0", 10);
+
+          const preds = Array.from(node.querySelectorAll("PredecessorLink")).map(p => {
+            const pId = p.querySelector("PredecessorUID")?.textContent;
+            return pId;
+          }).filter(Boolean).join("; ");
+
+          parsed.push({
+            id: parseInt(uid, 10),
+            level: Math.max(0, outline - 1),
+            name,
+            duration: durDays,
+            start,
+            end: finish,
+            pred: preds,
+            progress: pct,
+            resources: "",
+            baseStart: start,
+            baseEnd: finish
+          });
+        });
+
+        if (parsed.length > 0) {
+          tasks = parsed;
+          selectedTaskId = tasks[0].id;
+          renderAll();
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    function exportMSProjectXML() {
+      const title = document.getElementById("projectTitle").value;
+      let xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Project xmlns="http://schemas.microsoft.com/project">\n`;
+      xml += `  <Name>${title}</Name>\n  <Tasks>\n`;
+      tasks.forEach(t => {
+        xml += `    <Task>\n`;
+        xml += `      <UID>${t.id}</UID>\n      <ID>${t.id}</ID>\n`;
+        xml += `      <Name>${t.name.replace(/&/g, "&amp;")}</Name>\n`;
+        xml += `      <WBS>${t.wbs}</WBS>\n      <OutlineLevel>${t.level + 1}</OutlineLevel>\n`;
+        xml += `      <Start>${t.start}T08:00:00</Start>\n      <Finish>${t.end}T17:00:00</Finish>\n`;
+        xml += `      <Duration>PT${t.duration * 8}H0M0S</Duration>\n`;
+        xml += `      <PercentComplete>${t.progress}</PercentComplete>\n`;
+        xml += `      <Summary>${t.isSummary ? 1 : 0}</Summary>\n`;
+        xml += `      <Milestone>${t.isMilestone ? 1 : 0}</Milestone>\n`;
+        parsePredecessors(t.pred).forEach(p => {
+          xml += `      <PredecessorLink><PredecessorUID>${p.id}</PredecessorUID><Type>1</Type></PredecessorLink>\n`;
+        });
+        xml += `    </Task>\n`;
+      });
+      xml += `  </Tasks>\n</Project>`;
+
+      const blob = new Blob([xml], { type: "application/xml" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `${title.replace(/\s+/g, "_")}.xml`;
+      a.click();
+    }
+
+    // =========================================================================
+    // SINCRONIZAÇÃO DE ROLAGEM E DIVISOR DE TELA
+    // =========================================================================
+    const gridBody = document.getElementById("gridBody");
+    const ganttScroll = document.getElementById("ganttScroll");
+    gridBody.addEventListener("scroll", () => { ganttScroll.scrollTop = gridBody.scrollTop; });
+    ganttScroll.addEventListener("scroll", () => { gridBody.scrollTop = ganttScroll.scrollTop; });
+
+    const resizer = document.getElementById("resizer");
+    const gridPanel = document.getElementById("gridPanel");
+    resizer.addEventListener("mousedown", () => {
+      const onMove = (e) => {
+        const pct = Math.min(80, Math.max(25, (e.clientX / window.innerWidth) * 100));
+        gridPanel.style.width = `${pct}%`;
+      };
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    });
+
+    // Teste rápido de conexão com a API ao abrir
+    fetch(`${API_URL}/`).then(r => r.json()).then(() => {
+      document.getElementById("apiStatus").textContent = "● API .MPP Online";
+    }).catch(() => {
+      document.getElementById("apiStatus").textContent = "○ API .MPP em standby (acorda no 1º upload)";
+      document.getElementById("apiStatus").className = "text-amber-400";
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>
