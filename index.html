@@ -242,22 +242,36 @@
     // MOTOR DE CRONOGRAMA (WBS, PREDECESSORAS E CAMINHO CRÍTICO CPM)
     // =========================================================================
     function parsePredecessors(predStr) {
-      if (!predStr || !predStr.trim()) return [];
-      return predStr.split(/[;,]/).map(token => {
-        token = token.trim().toUpperCase();
-        // Aceita FS, SS, FF, SF ou TI, II, TT, IT + lag opcional (+2d, -1d)
-        const match = token.match(/^(\d+)\s*(FS|SS|FF|SF|TI|II|TT|IT)?\s*([+-]\d+)?D?$/);
-        if (!match) return null;
-        let type = match[2] || "FS";
-        const mapPT = { TI: "FS", II: "SS", TT: "FF", IT: "SF" };
-        if (mapPT[type]) type = mapPT[type];
-        return {
-          id: parseInt(match[1], 10),
-          type,
-          lag: match[3] ? parseInt(match[3], 10) : 0
-        };
-      }).filter(Boolean);
-    }
+  if (!predStr || !predStr.trim()) return [];
+
+  return predStr.split(/[;,]/).map(token => {
+    token = token.trim().toUpperCase();
+
+    const match = token.match(
+      /^(\d+)\s*(FS|SS|FF|SF|TI|II|TT|IT)?\s*([+-]\d+(?:\.\d+)?)?D?$/
+    );
+
+    if (!match) return null;
+
+    let type = match[2] || "FS";
+    const mapPT = { TI: "FS", II: "SS", TT: "FF", IT: "SF" };
+    if (mapPT[type]) type = mapPT[type];
+
+    return {
+      id: parseInt(match[1], 10),
+      type,
+      lag: match[3] ? parseFloat(match[3]) : 0
+    };
+  }).filter(Boolean);
+}
+
+function formatLagToken(value) {
+  const lag = Number(value) || 0;
+  if (lag === 0) return "";
+
+  const rounded = Number(lag.toFixed(2));
+  return `${rounded > 0 ? "+" : ""}${rounded}d`;
+}
 
     function recalculateSchedule() {
       // 1. Reindexar IDs e calcular EAP (WBS) e tarefas resumo
@@ -790,11 +804,15 @@
 
         // Mapeia o JSON retornado pelo MPXJ para o formato da grade
         const linksByTarget = new Map();
-        (data.links || []).forEach(l => {
-          const list = linksByTarget.get(l.target) || [];
-          list.push(`${l.source}${l.type === "FS" ? "" : l.type}`);
-          linksByTarget.set(l.target, list);
-        });
+
+(data.links || []).forEach(link => {
+  const list = linksByTarget.get(link.target) || [];
+  const type = link.type || "FS";
+  const lagText = formatLagToken(link.lag_days);
+
+  list.push(`${link.source}${type}${lagText}`);
+  linksByTarget.set(link.target, list);
+});
 
         tasks = data.tasks.map(t => {
           const wbsDepth = t.wbs ? t.wbs.split(".").length - 1 : 0;
