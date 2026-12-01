@@ -788,7 +788,7 @@
     // =========================================================================
     // PERSISTÊNCIA ASSÍNCRONA EM INDEXEDDB (SUPORTA 1.250+ ENTREGÁVEIS)
     // =========================================================================
-    const DB_NAME = 'CronoProjectEnterpriseDB';
+    const DB_NAME = 'CronoProjectEnterpriseDB_v2';
     const STORE_NAME = 'portfolioState';
 
     function saveStateToIndexedDB() {
@@ -837,15 +837,14 @@
     // GERADOR DE PORTFÓLIO INICIAL (3 PROJETOS COM CONFLITOS INTENCIONAIS)
     // =========================================================================
     function createDemoPortfolioData() {
-      const baseDay = isoToDayIdx(todayISO()) - 14;
-      const d = (offset) => dayIdxToISO(baseDay + offset);
-
-      const projects = [
-        { id: 'P1', code: 'PRJ-01', name: 'TIC Trens — Sistemas & Sinalização', colorIdx: 0 },
-        { id: 'P2', code: 'PRJ-02', name: 'Modernização Linha Oeste', colorIdx: 1 },
-        { id: 'P3', code: 'PRJ-03', name: 'Implantação ACC & Padrão BIM', colorIdx: 2 }
-      ];
-
+      const data = saved?.projects && saved?.tasks
+  ? saved
+  : {
+      projects: [],
+      tasks: [],
+      statusDate: todayISO(),
+      isStressMode: false
+    };
       let uidCounter = 1;
       const tasks = [
         // PROJETO 1
